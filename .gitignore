@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+*.log
+.env
+.env.*
+Thumbs.db
+.DS_Store
+鱼球-对话记录.md
