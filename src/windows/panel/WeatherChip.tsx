@@ -1,25 +1,6 @@
-import { useEffect, useState } from 'react'
-import { api } from '../../lib/api'
 import type { Weather } from '../../types'
 
-export default function WeatherChip() {
-  const [weather, setWeather] = useState<Weather | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    const load = () => {
-      api.getWeather().then((w) => {
-        if (alive) setWeather(w)
-      })
-    }
-    load()
-    const timer = setInterval(load, 20 * 60 * 1000)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [])
-
+export default function WeatherChip({ weather }: { weather: Weather | null }) {
   if (!weather) {
     return (
       <div className="weather">

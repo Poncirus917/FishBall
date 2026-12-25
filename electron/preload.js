@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld('api', {
 
   // 提醒
   previewBubble: (kind) => send('bubble:preview', kind),
+  pickSound: (kind) => invoke('sound:pick', kind),
+  getSoundSrc: (kind) => invoke('sound:src', kind),
   resetSleep: () => send('sleep:reset'),
   rearmSleep: () => send('sleep:rearm'),
   onBubble: (cb) => on('bubble:show', cb),

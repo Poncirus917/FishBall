@@ -11,7 +11,7 @@
     "build": "vite build",
     "start": "vite build && electron .",
     "icon": "electron scripts/make-icon.js",
-    "package": "vite build && electron-builder --win",
+    "package": "vite build && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

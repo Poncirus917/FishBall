@@ -353,6 +353,93 @@ button {
   white-space: nowrap;
 }
 
+/* 天气下方的今明两天预警：高温 / 寒潮 / 有雨 */
+.weather-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 0 12px 8px;
+  padding: 0 2px;
+}
+
+.weather-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.weather-alert__icon {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.weather-alert--heat {
+  background: rgba(255, 138, 76, 0.13);
+  border-color: rgba(255, 138, 76, 0.3);
+  color: #b8501c;
+}
+
+.weather-alert--cold {
+  background: rgba(64, 132, 224, 0.12);
+  border-color: rgba(64, 132, 224, 0.3);
+  color: #2c66ac;
+}
+
+.weather-alert--rain {
+  background: rgba(60, 160, 170, 0.12);
+  border-color: rgba(60, 160, 170, 0.3);
+  color: #25757f;
+}
+
+.weather-alert--typhoon {
+  background: rgba(124, 92, 255, 0.12);
+  border-color: rgba(124, 92, 255, 0.3);
+  color: #5b3fc4;
+}
+
+.weather-alert--air {
+  background: rgba(160, 128, 72, 0.13);
+  border-color: rgba(160, 128, 72, 0.32);
+  color: #8a6a26;
+}
+
+.theme-dark .weather-alert--heat {
+  background: rgba(255, 140, 80, 0.16);
+  border-color: rgba(255, 165, 115, 0.32);
+  color: #ffb488;
+}
+
+.theme-dark .weather-alert--cold {
+  background: rgba(96, 156, 240, 0.16);
+  border-color: rgba(130, 180, 250, 0.32);
+  color: #9dc2ff;
+}
+
+.theme-dark .weather-alert--rain {
+  background: rgba(80, 180, 190, 0.16);
+  border-color: rgba(120, 205, 215, 0.32);
+  color: #8ed8e0;
+}
+
+.theme-dark .weather-alert--typhoon {
+  background: rgba(140, 115, 255, 0.18);
+  border-color: rgba(165, 145, 255, 0.34);
+  color: #b9a6ff;
+}
+
+.theme-dark .weather-alert--air {
+  background: rgba(200, 165, 100, 0.16);
+  border-color: rgba(215, 185, 130, 0.32);
+  color: #e0c186;
+}
+
 .sleep-banner {
   display: flex;
   align-items: center;
@@ -1399,6 +1486,49 @@ button {
   min-width: 56px;
 }
 
+.select-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--blue-line);
+  background: #fff;
+  color: #3d4d66;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.theme-dark .select-input {
+  background: #1d2129;
+  border-color: rgba(150, 180, 235, 0.22);
+  color: #e8edf5;
+}
+
+/* 每类提醒音效：标签 + 铃声下拉 + 开关 */
+.row--sound {
+  gap: 6px;
+}
+
+.select-input--sound {
+  flex: 1 1 auto;
+  width: 0;
+  min-width: 72px;
+  padding: 4px 6px;
+  font-size: 11.5px;
+}
+
+/* 铃声行里的试听按钮：夹在下拉框和开关之间 */
+.btn--preview {
+  flex: none;
+  margin-left: 2px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
 .text-input {
   flex: 1;
   min-width: 0;
@@ -2010,7 +2140,9 @@ button {
 
 .panel.theme-dark {
   background: linear-gradient(180deg, #222630, #181b22);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(170, 195, 235, 0.14);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.2),
+    0 0 0 1px rgba(170, 195, 235, 0.16);
 }
 
 .theme-dark .weather,

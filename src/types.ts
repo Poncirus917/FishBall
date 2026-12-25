@@ -6,6 +6,13 @@ export interface TrackedApp {
   processes?: string[]
 }
 
+export interface SoundChoice {
+  id: string
+  file: string
+}
+
+export type SoundKind = 'usage' | 'sleep' | 'todoTime' | 'todoHourly'
+
 export interface Settings {
   city: string
   latitude: number
@@ -17,9 +24,11 @@ export interface Settings {
   dayStart: string
   autoStart: boolean
   darkMode: boolean
-  soundEnabled: boolean
+  usageSound: boolean
+  sleepSound: boolean
   todoHourlySound: boolean
   todoTimeSound: boolean
+  reminderSounds: Record<string, SoundChoice>
   ballPos: { x: number; y: number } | null
   ballIdleMinutes: number
   ballIdleOpacity: number
@@ -78,6 +87,13 @@ export interface Snapshot {
   version: string
 }
 
+export interface WeatherAlert {
+  day: 'today' | 'tomorrow'
+  kind: 'heat' | 'cold' | 'rain' | 'typhoon' | 'air'
+  icon: string
+  text: string
+}
+
 export interface Weather {
   ok: boolean
   city: string
@@ -89,6 +105,7 @@ export interface Weather {
   code?: number
   icon: string
   desc: string
+  alerts?: WeatherAlert[]
   at: number
   stale?: boolean
 }
@@ -120,7 +137,7 @@ export interface BubblePayload {
   icon: string
   title: string
   body: string
-  sound?: 'linkshell' | 'logout'
+  sound?: string
+  soundSrc?: string | null
   duration?: number
-  soundEnabled?: boolean
 }

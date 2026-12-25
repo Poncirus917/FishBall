@@ -1,12 +1,86 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../lib/api'
-import type { Snapshot } from '../../types'
+import type { Snapshot, SoundKind } from '../../types'
+
+// 内置提示音全部为程序合成，无版权限制
+const SOUND_OPTIONS = [
+  { id: 'soft-bell', name: '轻柔铃声' },
+  { id: 'wind-chime', name: '风铃' },
+  { id: 'water-drop', name: '水滴' },
+  { id: 'marimba', name: '木琴' },
+]
 
 export default function SettingsTab({ snap }: { snap: Snapshot }) {
   const { settings } = snap
   const [city, setCity] = useState(settings.city)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState('')
+  const [picking, setPicking] = useState<SoundKind | null>(null)
+  const previewRef = useRef<HTMLAudioElement | null>(null)
+
+  // 试听时先停掉上一段，避免连续点击叠在一起
+  const playSound = (src: string) => {
+    previewRef.current?.pause()
+    const audio = new Audio(src)
+    audio.volume = 0.5
+    previewRef.current = audio
+    audio.play().catch(() => {})
+  }
+
+  const soundChoice = (kind: SoundKind) => {
+    const c = (settings.reminderSounds || {})[kind]
+    return { id: c && c.id ? c.id : 'soft-bell', file: (c && c.file) || '' }
+  }
+
+  const playBuiltin = (id: string) => {
+    playSound(`./sounds/${id}.wav`)
+  }
+
+  const previewKind = async (kind: SoundKind) => {
+    const src = await api.getSoundSrc(kind)
+    playSound(src)
+  }
+
+  // 选「自定义…」时弹文件选择，成功后就试听这一段
+  const pickSound = async (kind: SoundKind) => {
+    setPicking(kind)
+    const res = await api.pickSound(kind)
+    setPicking(null)
+    if (res && res.ok) previewKind(kind)
+  }
+
+  const chooseBuiltin = (kind: SoundKind, id: string) => {
+    api.updateSettings({ reminderSounds: { ...settings.reminderSounds, [kind]: { id, file: '' } } })
+    playBuiltin(id)
+  }
+
+  const soundRows: { kind: SoundKind; label: string; enabled: boolean; set: (v: boolean) => void }[] = [
+    {
+      kind: 'usage',
+      label: '限时提醒音效',
+      enabled: settings.usageSound !== false,
+      set: (v) => api.updateSettings({ usageSound: v }),
+    },
+    {
+      kind: 'sleep',
+      label: '睡眠提醒音效',
+      enabled: settings.sleepSound !== false,
+      set: (v) => api.updateSettings({ sleepSound: v }),
+    },
+    {
+      kind: 'todoTime',
+      label: '待办提前提醒音效',
+      enabled: !!settings.todoTimeSound,
+      set: (v) => api.updateSettings({ todoTimeSound: v }),
+    },
+    {
+      kind: 'todoHourly',
+      label: '待办每小时提醒音效',
+      enabled: !!settings.todoHourlySound,
+      set: (v) => api.updateSettings({ todoHourlySound: v }),
+    },
+  ]
+
   const [idleMinutes, setIdleMinutes] = useState(settings.ballIdleMinutes ?? 10)
   const [idleOpacity, setIdleOpacity] = useState(settings.ballIdleOpacity ?? 30)
 
@@ -93,43 +167,68 @@ export default function SettingsTab({ snap }: { snap: Snapshot }) {
             <span />
           </label>
         </div>
-        <div className="row">
-          <span className="row__label">限时与睡眠提醒音效</span>
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={settings.soundEnabled}
-              onChange={(e) => api.updateSettings({ soundEnabled: e.target.checked })}
-            />
-            <span />
-          </label>
-        </div>
-        <div className="row">
-          <span className="row__label">待办提前提醒音效</span>
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={!!settings.todoTimeSound}
-              onChange={(e) => api.updateSettings({ todoTimeSound: e.target.checked })}
-            />
-            <span />
-          </label>
-        </div>
-        <div className="row">
-          <span className="row__label">待办每小时提醒音效</span>
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={!!settings.todoHourlySound}
-              onChange={(e) => api.updateSettings({ todoHourlySound: e.target.checked })}
-            />
-            <span />
-          </label>
-        </div>
+        {soundRows.map((row) => {
+          const choice = soundChoice(row.kind)
+          const busy = picking === row.kind
+          return (
+            <div className="row row--sound" key={row.kind}>
+              <span className="row__label">{row.label}</span>
+              <select
+                className="select-input select-input--sound"
+                value={choice.id === 'custom' ? 'custom' : choice.id}
+                onChange={(e) => chooseBuiltin(row.kind, e.target.value)}
+              >
+                {choice.id === 'custom' && (
+                  <option value="custom" disabled>
+                    自定义音频
+                  </option>
+                )}
+                {SOUND_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn btn--preview"
+                title="试听当前铃声"
+                aria-label="试听当前铃声"
+                onClick={() => previewKind(row.kind)}
+              >
+                试听
+              </button>
+              <button
+                className="btn btn--preview"
+                title="选择自定义音频文件"
+                aria-label="选择自定义音频文件"
+                disabled={busy}
+                onClick={() => pickSound(row.kind)}
+              >
+                {busy ? '选择中…' : '自定义'}
+              </button>
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  checked={row.enabled}
+                  onChange={(e) => {
+                    row.set(e.target.checked)
+                    if (e.target.checked) {
+                      if (choice.id === 'custom') previewKind(row.kind)
+                      else playBuiltin(choice.id)
+                    }
+                  }}
+                />
+                <span />
+              </label>
+            </div>
+          )
+        })}
         <p className="hint">
-          有具体时间的待办会提前 10 分钟提醒（默认有音效）；当日还有未完成待办时每小时提醒一次（默认无音效）。
-          两个开关互不影响。
+          每类提醒的铃声可以单独设置：有具体时间的待办提前 10 分钟提醒（默认有音效），当日仍
+          有未完成待办时每小时提醒一次（默认无音效）。点击「自定义」可导入本地 mp3、wav 等文件，
+          切换铃声会自动试听。
         </p>
+        <p className="hint">内置铃声均由程序合成，不带版权限制，可随应用自由使用。</p>
         <div className="row">
           <span className="row__label">一天从几点开始</span>
           <input

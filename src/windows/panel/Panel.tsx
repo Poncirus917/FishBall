@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../lib/api'
-import { useNow, useSnapshot } from '../../lib/hooks'
+import { useNow, useSnapshot, useWeather } from '../../lib/hooks'
 import { formatDuration, WEEKDAYS } from '../../lib/format'
 import { getChineseDayInfo } from '../../lib/calendar'
 import AlertsTab from './AlertsTab'
@@ -21,6 +21,7 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 export default function Panel() {
   const snap = useSnapshot()
   const now = useNow(1000)
+  const weather = useWeather()
   const [tab, setTab] = useState<Tab>('notes')
 
   useEffect(() => {
@@ -54,11 +55,22 @@ export default function Panel() {
             今日已记录 {todayTotal > 0 ? formatDuration(todayTotal) : '—'}
           </div>
         </div>
-        <WeatherChip />
+        <WeatherChip weather={weather} />
         <button className="head__close" title="关闭面板" onClick={() => api.closePanel()}>
           ✕
         </button>
       </header>
+
+      {weather?.alerts && weather.alerts.length > 0 && (
+        <div className="weather-alerts">
+          {weather.alerts.map((a) => (
+            <span key={`${a.day}-${a.kind}`} className={'weather-alert weather-alert--' + a.kind}>
+              <span className="weather-alert__icon">{a.icon}</span>
+              {a.text}
+            </span>
+          ))}
+        </div>
+      )}
 
       {snap.settings.sleepMode && (
         <div className="sleep-banner">

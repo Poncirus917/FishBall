@@ -133,6 +133,42 @@ function cleanTodo(t) {
   }
 }
 
+// 提示音：内置音源全部为程序合成的无版权音色，每类提醒可以各选一个，也可用本地音频
+const SOUND_KINDS = ['usage', 'sleep', 'todoTime', 'todoHourly']
+const BUILTIN_SOUNDS = {
+  'soft-bell': 'soft-bell.wav',
+  'wind-chime': 'wind-chime.wav',
+  'water-drop': 'water-drop.wav',
+  marimba: 'marimba.wav',
+}
+const FALLBACK_SOUND = './sounds/soft-bell.wav'
+const defaultSound = () => ({ id: 'soft-bell', file: '' })
+
+// 提示音配置清洗：非法值回退默认音色；旧版的单个全局铃声迁移到四类提醒上
+function cleanSoundChoice(choice, fallback) {
+  const id = String((choice && choice.id) || '')
+  if (id === 'custom') return { id: 'custom', file: String((choice && choice.file) || '') }
+  if (BUILTIN_SOUNDS[id]) return { id, file: '' }
+  return { ...fallback }
+}
+
+function cleanReminderSounds(raw, legacySettings) {
+  const out = {}
+  const legacyId = String((legacySettings && legacySettings.reminderSound) || '')
+  const legacyFile = String((legacySettings && legacySettings.customSoundPath) || '')
+  for (const kind of SOUND_KINDS) {
+    const cur = raw && raw[kind]
+    if (cur && typeof cur === 'object' && cur.id) {
+      out[kind] = cleanSoundChoice(cur, defaultSound())
+    } else if (legacyId) {
+      out[kind] = cleanSoundChoice({ id: legacyId, file: legacyFile }, defaultSound())
+    } else {
+      out[kind] = defaultSound()
+    }
+  }
+  return out
+}
+
 function defaultState() {
   return {
     settings: {
@@ -146,9 +182,16 @@ function defaultState() {
       dayStart: '04:00',
       autoStart: true,
       darkMode: false,
-      soundEnabled: true,
+      usageSound: true,
+      sleepSound: true,
       todoHourlySound: false,
       todoTimeSound: true,
+      reminderSounds: {
+        usage: defaultSound(),
+        sleep: defaultSound(),
+        todoTime: defaultSound(),
+        todoHourly: defaultSound(),
+      },
       ballPos: null,
       ballIdleMinutes: 10,
       ballIdleOpacity: 30,
@@ -160,15 +203,29 @@ function defaultState() {
     observed: {},
     reminders: {},
     todos: [],
+    procPaths: {},
   }
 }
 
 function normalize(raw) {
   const base = defaultState()
+  const rawSettings = raw.settings || {}
   const s = { ...base, ...raw }
-  s.settings = { ...base.settings, ...(raw.settings || {}) }
+  s.settings = { ...base.settings, ...rawSettings }
   s.settings.ballIdleMinutes = Math.max(5, Math.min(60, Number(s.settings.ballIdleMinutes) || 10))
   s.settings.ballIdleOpacity = Math.max(10, Math.min(50, Number(s.settings.ballIdleOpacity) || 30))
+  // 旧版只有一个「限时与睡眠提醒音效」总开关，升级时拆成两个互不影响的开关
+  if (rawSettings.usageSound === undefined) {
+    s.settings.usageSound = rawSettings.soundEnabled === undefined ? true : !!rawSettings.soundEnabled
+  }
+  if (rawSettings.sleepSound === undefined) {
+    s.settings.sleepSound = rawSettings.soundEnabled === undefined ? true : !!rawSettings.soundEnabled
+  }
+  // 旧版只有一个全局铃声（reminderSound + customSoundPath），升级时复制到四类提醒
+  s.settings.reminderSounds = cleanReminderSounds(rawSettings.reminderSounds, rawSettings)
+  delete s.settings.soundEnabled
+  delete s.settings.reminderSound
+  delete s.settings.customSoundPath
   if (!Array.isArray(s.folders) || !s.folders.length) s.folders = base.folders
   if (!s.folders.some((f) => f.id === 'inbox')) s.folders.unshift(base.folders[0])
   if (!Array.isArray(s.notes)) s.notes = []
@@ -179,6 +236,8 @@ function normalize(raw) {
   if (!s.reminders || typeof s.reminders !== 'object') s.reminders = {}
   if (!Array.isArray(s.todos)) s.todos = []
   s.todos = s.todos.map(cleanTodo).filter(Boolean)
+  // 进程名 → exe 路径（应用未运行时也能取到图标）
+  if (!s.procPaths || typeof s.procPaths !== 'object') s.procPaths = {}
   return s
 }
 
@@ -773,8 +832,23 @@ function stopTracker() {
 // ---------------------------------------------------------------- 应用图标
 const procPathCache = new Map() // 进程名（小写）→ exe 路径
 const iconCache = new Map() // 进程名（小写）→ { url, at }，未找到图标时 url 为 null
+const appPathCache = new Map() // exe 名（小写、不含扩展名）→ exe 路径（来自 App Paths 注册表）
+const deepPathMiss = new Map() // 进程名（小写）→ 已做过深度查找但仍未找到的时间
 let procPathScanAt = 0
 let procPathScanning = null
+let appPathScanning = null
+let installLocations = null // 已安装程序的安装目录列表
+
+// 记住曾见过的 exe 路径，应用关掉后重新统计时仍能显示图标
+function rememberProcPath(name, exe) {
+  const key = String(name || '').toLowerCase()
+  if (!key || !exe) return
+  if (state.procPaths[key] === exe) return
+  state.procPaths[key] = exe
+  const keys = Object.keys(state.procPaths)
+  if (keys.length > 400) delete state.procPaths[keys[0]]
+  scheduleSave()
+}
 
 function scanProcessPaths() {
   if (procPathScanning) return procPathScanning
@@ -806,7 +880,10 @@ function scanProcessPaths() {
         if (i <= 0) continue
         const name = line.slice(0, i).trim().toLowerCase()
         const exe = line.slice(i + 1).trim()
-        if (name && exe) procPathCache.set(name, exe)
+        if (name && exe) {
+          procPathCache.set(name, exe)
+          rememberProcPath(name, exe)
+        }
       }
       procPathScanAt = Date.now()
       procPathScanning = null
@@ -816,13 +893,184 @@ function scanProcessPaths() {
   return procPathScanning
 }
 
+// App Paths 注册表：即使程序没在运行，也能按 exe 名查到安装位置（如 WINWORD.EXE）
+function scanAppPaths() {
+  if (appPathScanning) return appPathScanning
+  appPathScanning = new Promise((resolve) => {
+    const script = [
+      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;",
+      "$roots=@(",
+      "'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths',",
+      "'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths',",
+      "'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths');",
+      "foreach($r in $roots){ if(Test-Path $r){ Get-ChildItem $r | ForEach-Object {",
+      "$p=(Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).'(default)';",
+      "if($p){ ($_.PSChildName -replace '\\.exe$','') + '|' + $p } } } }",
+    ].join(' ')
+    let ps
+    try {
+      ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+    } catch {
+      appPathScanning = null
+      resolve(false)
+      return
+    }
+    let out = ''
+    ps.stdout.setEncoding('utf8')
+    ps.stdout.on('data', (c) => (out += c))
+    ps.on('error', () => {
+      appPathScanning = null
+      resolve(false)
+    })
+    ps.on('exit', () => {
+      for (const line of out.split(/\r?\n/)) {
+        const i = line.indexOf('|')
+        if (i <= 0) continue
+        const name = line.slice(0, i).trim().toLowerCase()
+        const exe = line.slice(i + 1).trim().replace(/^"|"$/g, '')
+        if (!name || !exe) continue
+        appPathCache.set(name, exe)
+        if (fs.existsSync(exe)) rememberProcPath(name, exe)
+      }
+      appPathScanning = null
+      resolve(true)
+    })
+  })
+  return appPathScanning
+}
+
+// 收集已安装程序的安装目录，用于按 exe 名反查（如 ffxiv_dx11.exe）
+function scanInstallLocations() {
+  if (installLocations) return Promise.resolve(installLocations)
+  return new Promise((resolve) => {
+    const script = [
+      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;",
+      "$roots=@(",
+      "'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',",
+      "'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',",
+      "'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall');",
+      "foreach($r in $roots){ if(Test-Path $r){ Get-ChildItem $r | ForEach-Object {",
+      "$p=Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+      "foreach($c in @($p.InstallLocation, $p.DisplayIcon, $p.UninstallString)){",
+      "if($c){ $t=$c.Trim('\"',' ').TrimEnd(',0');",
+      "if($t -match '\\.exe$'){ $d=Split-Path $t -Parent } else { $d=$t };",
+      "if($d -and (Test-Path $d)){ $d } } } } } }",
+    ].join(' ')
+    let ps
+    try {
+      ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+    } catch {
+      resolve([])
+      return
+    }
+    let out = ''
+    ps.stdout.setEncoding('utf8')
+    ps.stdout.on('data', (c) => (out += c))
+    ps.on('error', () => resolve([]))
+    ps.on('exit', () => {
+      const dirs = out
+        .split(/\r?\n/)
+        .map((v) => v.trim())
+        .filter((v) => v && !v.toLowerCase().startsWith('c:\\windows'))
+      installLocations = [...new Set(dirs)]
+      resolve(installLocations)
+    })
+  })
+}
+
+// 显示名与安装目录名的相似度：优先在被同名程序占用的目录里找，避免扫描全部目录
+function nameScore(dir, display) {
+  const a = String(dir || '').toLowerCase()
+  const b = String(display || '').toLowerCase()
+  if (!a || !b) return 0
+  let best = 0
+  for (let i = 0; i < b.length; i++) {
+    for (let j = i + 2; j <= b.length; j++) {
+      if (j - i <= best) continue
+      if (a.includes(b.slice(i, j))) best = j - i
+    }
+  }
+  return best
+}
+
+// 在已安装目录里按文件名找 exe（限制 2 层，最多看 8 个最相关的目录）
+async function findExeByInstallDir(procName, displayName) {
+  const name = String(procName || '').toLowerCase()
+  if (!name) return null
+  const all = await scanInstallLocations()
+  if (!all.length) return null
+  const dirs = all
+    .map((d) => ({ d, s: nameScore(path.basename(d), displayName) }))
+    .sort((x, y) => y.s - x.s)
+    .slice(0, 8)
+    .map((v) => v.d)
+  return new Promise((resolve) => {
+    const script = [
+      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;",
+      `$n='${name}.exe';`,
+      `$dirs=@(${dirs.map((d) => `'${d.replace(/'/g, "''")}'`).join(',')});`,
+      "foreach($d in $dirs){ $f=Get-ChildItem -Path $d -Filter $n -Recurse -Depth 2 -File -ErrorAction SilentlyContinue | Select-Object -First 1; if($f){ $f.FullName; break } }",
+    ].join(' ')
+    let ps
+    try {
+      ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+    } catch {
+      resolve(null)
+      return
+    }
+    let out = ''
+    ps.stdout.setEncoding('utf8')
+    ps.stdout.on('data', (c) => (out += c))
+    ps.on('error', () => resolve(null))
+    ps.on('exit', () => resolve(out.trim() || null))
+  })
+}
+
+async function resolveExe(name) {
+  const key = String(name || '').toLowerCase()
+  if (!key) return null
+  if (procPathCache.has(key)) return procPathCache.get(key)
+  if (state.procPaths[key]) return state.procPaths[key]
+  if (Date.now() - procPathScanAt > 15000) await scanProcessPaths()
+  if (procPathCache.has(key)) return procPathCache.get(key)
+  if (state.procPaths[key]) return state.procPaths[key]
+
+  await scanAppPaths()
+  if (appPathCache.has(key)) {
+    const exe = appPathCache.get(key)
+    if (exe && fs.existsSync(exe)) return exe
+  }
+
+  const installedExe = installedExeById.get(key)
+  if (installedExe && fs.existsSync(installedExe)) return installedExe
+
+  // 深度查找较慢，失败过就隔 6 小时再试
+  const missAt = deepPathMiss.get(key)
+  if (missAt && Date.now() - missAt < 6 * 60 * 60 * 1000) return null
+  const found = await findExeByInstallDir(key, appLabel(key))
+  if (found && fs.existsSync(found)) {
+    rememberProcPath(key, found)
+    return found
+  }
+  deepPathMiss.set(key, Date.now())
+  return null
+}
+
 async function iconForProcess(name) {
   const key = String(name || '').toLowerCase()
   if (!key) return null
   const cached = iconCache.get(key)
   if (cached && (cached.url || Date.now() - cached.at < 30000)) return cached.url
-  if (!procPathCache.has(key) && Date.now() - procPathScanAt > 15000) await scanProcessPaths()
-  const exe = procPathCache.get(key)
+  const exe = await resolveExe(key)
   if (!exe) {
     iconCache.set(key, { url: null, at: Date.now() })
     return null
@@ -859,6 +1107,7 @@ async function iconsForApps(ids) {
 
 // ---------------------------------------------------------------- 已安装应用
 const exeIconCache = new Map() // exe 路径（小写）→ dataURL | null
+const installedExeById = new Map() // 应用 id（小写）→ exe 路径
 let installedCache = null
 let installedLoading = null
 
@@ -950,6 +1199,8 @@ function getInstalledApps() {
     const items = [...map.values()]
     const list = await Promise.all(
       items.map(async (it) => {
+        installedExeById.set(it.id, it.exe)
+        rememberProcPath(it.id, it.exe)
         const icon = await iconFromExe(it.exe)
         if (icon) iconCache.set(it.id, { url: icon, at: Date.now() })
         return { id: it.id, name: it.name, icon }
@@ -1016,7 +1267,7 @@ function checkUsageReminders() {
           fired === 0
             ? `今日已使用 ${fmt(seconds)}，达到设定上限 ${fmt(limit * 60)}。`
             : `今日已使用 ${fmt(seconds)}，超出设定 ${fmt(limit * 60)} 共 ${fired} 分钟。`,
-        sound: 'linkshell',
+        sound: 'usage',
       })
       state.reminders[key] = count
       scheduleSave()
@@ -1061,7 +1312,7 @@ function checkSleep() {
     icon: '🌙',
     title: '该睡觉啦',
     body: `已经 ${s.sleepTime} 了，今天辛苦了，放下手边的事情去休息吧。`,
-    sound: 'logout',
+    sound: 'sleep',
     duration: 9000,
   })
   broadcast(true)
@@ -1097,7 +1348,7 @@ function checkTodos() {
       icon: '📝',
       title: `待办提醒 · ${t.time} 还有 10 分钟`,
       body: t.text,
-      sound: state.settings.todoTimeSound ? 'linkshell' : undefined,
+      sound: 'todoTime',
       duration: 8000,
     })
   }
@@ -1118,7 +1369,7 @@ function checkTodos() {
         icon: '📌',
         title: `待办提醒 · 今天还有 ${pending.length} 项未完成`,
         body: pending.length > 3 ? `${list} 等` : list,
-        sound: state.settings.todoHourlySound ? 'linkshell' : undefined,
+        sound: 'todoHourly',
         duration: 8000,
       })
     }
@@ -1177,6 +1428,42 @@ function showBubble(payload) {
   if (!bubbleBusy) nextBubble()
 }
 
+// 某一类提醒的铃声：内置音直接给相对路径，自定义音频读成 data URL 并按修改时间缓存
+const soundSrcCache = new Map()
+
+function reminderSoundChoice(kind) {
+  const all = (state.settings && state.settings.reminderSounds) || {}
+  return cleanSoundChoice(all[kind], defaultSound())
+}
+
+function soundSrcFor(kind) {
+  const choice = reminderSoundChoice(kind)
+  if (choice.id !== 'custom') return `./sounds/${BUILTIN_SOUNDS[choice.id] || BUILTIN_SOUNDS['soft-bell']}`
+  if (!choice.file) return FALLBACK_SOUND
+  try {
+    const st = fs.statSync(choice.file)
+    const cached = soundSrcCache.get(kind)
+    if (cached && cached.file === choice.file && cached.at === st.mtimeMs) return cached.url
+    const ext = path.extname(choice.file).slice(1).toLowerCase()
+    const mime =
+      ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'm4a' ? 'audio/mp4' : ext === 'flac' ? 'audio/flac' : 'audio/mpeg'
+    const url = `data:${mime};base64,${fs.readFileSync(choice.file).toString('base64')}`
+    soundSrcCache.set(kind, { file: choice.file, at: st.mtimeMs, url })
+    return url
+  } catch {
+    return FALLBACK_SOUND
+  }
+}
+
+function soundEnabledFor(kind) {
+  const s = state.settings
+  if (kind === 'usage') return s.usageSound !== false
+  if (kind === 'sleep') return s.sleepSound !== false
+  if (kind === 'todoTime') return !!s.todoTimeSound
+  if (kind === 'todoHourly') return !!s.todoHourlySound
+  return false
+}
+
 function nextBubble() {
   const job = bubbleQueue.shift()
   if (!job) {
@@ -1187,9 +1474,13 @@ function nextBubble() {
   bubbleBusy = true
   const win = ensureBubbleWin()
   win.setBounds(bubbleBounds())
+  const soundKind = job.sound && soundEnabledFor(job.sound) ? job.sound : null
   const send = () => {
     if (win.isDestroyed()) return
-    win.webContents.send('bubble:show', { ...job, soundEnabled: state.settings.soundEnabled })
+    win.webContents.send('bubble:show', {
+      ...job,
+      soundSrc: soundKind ? soundSrcFor(soundKind) : null,
+    })
   }
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send)
   else send()
@@ -1237,6 +1528,48 @@ const WEATHER_CODES = {
 
 let weatherCache = { at: 0, data: null }
 
+// 雨类天气编码（含毛毛雨、阵雨、雷雨），用来判断「有雨」
+const RAIN_CODES = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99])
+
+// 今明两天的高温 / 寒潮 / 降雨提醒（按自然日，不看当前时刻）
+function weatherAlerts(daily) {
+  const read = (i) => ({
+    max: Math.round(Number(daily?.temperature_2m_max?.[i]) ?? NaN),
+    min: Math.round(Number(daily?.temperature_2m_min?.[i]) ?? NaN),
+    code: Number(daily?.weather_code?.[i]) || 0,
+    pop: Math.round(Number(daily?.precipitation_probability_max?.[i]) || 0),
+    rain: Number(daily?.precipitation_sum?.[i]) || 0,
+  })
+  const today = read(0)
+  const tomorrow = read(1)
+  if (!Number.isFinite(today.max) || !Number.isFinite(today.min)) return []
+  const keys = ['today', 'tomorrow']
+  const labels = ['今日', '明日']
+  const out = []
+  ;[today, tomorrow].forEach((d, i) => {
+    if (!Number.isFinite(d.max) || !Number.isFinite(d.min)) return
+    if (d.max >= 35) {
+      out.push({ day: keys[i], kind: 'heat', icon: '🔥', text: `${labels[i]}高温 ${d.max}°` })
+    }
+    // 寒潮：最低温比前一天骤降 8° 以上；没有骤降但已经在冰点以下也提示
+    const drop = i === 0 ? 0 : Math.round(today.min - d.min)
+    if (drop >= 8) {
+      out.push({ day: keys[i], kind: 'cold', icon: '🥶', text: `${labels[i]}降温 ${drop}°` })
+    } else if (d.min <= 0) {
+      out.push({ day: keys[i], kind: 'cold', icon: '🥶', text: `${labels[i]}最低 ${d.min}°` })
+    }
+    if (RAIN_CODES.has(d.code) || d.pop >= 60 || d.rain >= 1) {
+      out.push({
+        day: keys[i],
+        kind: 'rain',
+        icon: '🌧️',
+        text: `${labels[i]}有雨${d.pop >= 20 ? ` ${d.pop}%` : ''}`,
+      })
+    }
+  })
+  return out.slice(0, 4)
+}
+
 function fetchJson(url) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'FocusBall/1.0' } }, (res) => {
@@ -1256,6 +1589,158 @@ function fetchJson(url) {
   })
 }
 
+function fetchText(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'FocusBall/1.0' } }, (res) => {
+      let raw = ''
+      res.setEncoding('utf8')
+      res.on('data', (c) => (raw += c))
+      res.on('end', () => resolve(raw))
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('error', reject)
+  })
+}
+
+// JSONP / 被回调包裹的 JSON 统一取出中间的对象
+function unpackJson(raw) {
+  const a = String(raw || '').indexOf('{')
+  const b = String(raw || '').lastIndexOf('}')
+  if (a < 0 || b <= a) return null
+  try {
+    return JSON.parse(String(raw).slice(a, b + 1))
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------- 空气质量
+// 按国标 AQI 分段（PM2.5 / PM10 的 24 小时浓度限值）换算 IAQI
+const PM25_BP = [
+  [0, 35, 0, 50],
+  [35, 75, 50, 100],
+  [75, 115, 100, 150],
+  [115, 150, 150, 200],
+  [150, 250, 200, 300],
+  [250, 350, 300, 400],
+  [350, 500, 400, 500],
+]
+const PM10_BP = [
+  [0, 50, 0, 50],
+  [50, 150, 50, 100],
+  [150, 250, 100, 150],
+  [250, 350, 150, 200],
+  [350, 420, 200, 300],
+  [420, 500, 300, 400],
+  [500, 600, 400, 500],
+]
+
+function iaqiOf(value, table) {
+  const v = Number(value)
+  if (!Number.isFinite(v) || v <= 0) return 0
+  for (let i = table.length - 1; i >= 0; i--) {
+    const [c0, c1, i0, i1] = table[i]
+    if (v >= c0) return Math.round(i0 + ((Math.min(v, c1) - c0) * (i1 - i0)) / (c1 - c0))
+  }
+  return 0
+}
+
+function aqiWord(aqi) {
+  if (aqi <= 50) return '优'
+  if (aqi <= 100) return '良'
+  if (aqi <= 150) return '轻度污染'
+  if (aqi <= 200) return '中度污染'
+  if (aqi <= 300) return '重度污染'
+  return '严重污染'
+}
+
+// 空气污染提醒：轻度污染及以上才提示
+async function fetchAirAlerts() {
+  const s = state.settings
+  const url =
+    'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' +
+    s.latitude +
+    '&longitude=' +
+    s.longitude +
+    '&current=pm2_5,pm10&timezone=auto'
+  const r = await fetchJson(url)
+  const aqi = Math.max(iaqiOf(r?.current?.pm2_5, PM25_BP), iaqiOf(r?.current?.pm10, PM10_BP))
+  if (aqi <= 100) return []
+  return [{ day: 'today', kind: 'air', icon: '😷', text: `空气${aqiWord(aqi)} ${aqi}` }]
+}
+
+// ---------------------------------------------------------------- 台风
+function distanceKm(lat1, lon1, lat2, lon2) {
+  const rad = Math.PI / 180
+  const dLat = (lat2 - lat1) * rad
+  const dLon = (lon2 - lon1) * rad
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)))
+}
+
+const TYPHOON_LIST_URL = 'https://typhoon.nmc.cn/weatherservice/typhoon/jsons/list_default'
+let typhoonCache = { at: 0, alerts: [] }
+
+// 中央气象台台风路径：取在编台风的当前位置 + 未来 72 小时预报点，离得近就提示
+async function queryTyphoonAlerts() {
+  const s = state.settings
+  const list = unpackJson(await fetchText(TYPHOON_LIST_URL))
+  const active = (list && Array.isArray(list.typhoonList) ? list.typhoonList : [])
+    .filter((t) => Array.isArray(t) && t[7] && t[7] !== 'stop')
+    .slice(0, 3)
+  const out = []
+  for (const t of active) {
+    try {
+      const v = unpackJson(
+        await fetchText('https://typhoon.nmc.cn/weatherservice/typhoon/jsons/view_' + t[0])
+      )
+      const points = v && v.typhoon && Array.isArray(v.typhoon[8]) ? v.typhoon[8] : []
+      if (!points.length) continue
+      const last = points[points.length - 1]
+      const spots = [[Number(last[4]), Number(last[5])]]
+      const fc = last[11] && last[11].BABJ
+      if (Array.isArray(fc)) {
+        for (const p of fc) {
+          if (Number(p[0]) <= 72) spots.push([Number(p[2]), Number(p[3])])
+        }
+      }
+      let min = Infinity
+      for (const [lng, lat] of spots) {
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue
+        const d = distanceKm(s.latitude, s.longitude, lat, lng)
+        if (d < min) min = d
+      }
+      if (min <= 600) {
+        out.push({
+          day: 'today',
+          kind: 'typhoon',
+          icon: '🌀',
+          text: `台风「${v.typhoon[2] || t[2]}」约 ${Math.round(min)} km`,
+        })
+      }
+    } catch {
+      // 单个台风取不到就跳过，不影响其它提醒
+    }
+  }
+  return out.slice(0, 2)
+}
+
+async function fetchTyphoonAlerts() {
+  if (Date.now() - typhoonCache.at < 60 * 60 * 1000) return typhoonCache.alerts
+  try {
+    const alerts = await queryTyphoonAlerts()
+    typhoonCache = { at: Date.now(), alerts }
+    return alerts
+  } catch {
+    // 取不到数据时 10 分钟后再试，期间不提示台风
+    typhoonCache = { at: Date.now() - 50 * 60 * 1000, alerts: typhoonCache.alerts || [] }
+    return typhoonCache.alerts
+  }
+}
+
+
 async function fetchWeather() {
   const s = state.settings
   const url =
@@ -1264,8 +1749,13 @@ async function fetchWeather() {
     '&longitude=' +
     s.longitude +
     '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code' +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1'
-  const r = await fetchJson(url)
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum' +
+    '&timezone=auto&forecast_days=2'
+  const [r, typhoon, air] = await Promise.all([
+    fetchJson(url),
+    fetchTyphoonAlerts().catch(() => []),
+    fetchAirAlerts().catch(() => []),
+  ])
   const code = r?.current?.weather_code ?? r?.daily?.weather_code?.[0] ?? 0
   const [icon, desc] = WEATHER_CODES[code] || ['🌡️', '未知']
   return {
@@ -1279,6 +1769,7 @@ async function fetchWeather() {
     code,
     icon,
     desc,
+    alerts: [...typhoon, ...weatherAlerts(r?.daily), ...air].slice(0, 5),
     at: Date.now(),
   }
 }
@@ -1408,6 +1899,10 @@ ipcMain.on('settings:update', (e, patch) => {
   }
   if (patch.ballIdleOpacity !== undefined) {
     next.ballIdleOpacity = Math.max(10, Math.min(50, Number(patch.ballIdleOpacity) || 30))
+  }
+  if (patch.reminderSounds) {
+    next.reminderSounds = cleanReminderSounds({ ...s.reminderSounds, ...patch.reminderSounds }, {})
+    soundSrcCache.clear()
   }
   state.settings = next
   if (patch.autoStart !== undefined) applyAutoStart(!!patch.autoStart)
@@ -1697,6 +2192,36 @@ ipcMain.on('panel:resize', (e, h) => {
   panelWin.setBounds({ x: b.x, y: Math.min(b.y, wa.y + wa.height - height - 8), width: b.width, height })
 })
 
+// 选择自定义提示音：按提醒类型分别保存，复制到用户数据目录，避免原文件被移动或删除后失效
+ipcMain.handle('sound:pick', async (e, kind) => {
+  const k = SOUND_KINDS.includes(kind) ? kind : 'usage'
+  const win = BrowserWindow.fromWebContents(e.sender)
+  const options = {
+    title: '选择提示音文件',
+    properties: ['openFile'],
+    filters: [{ name: '音频文件', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'] }],
+  }
+  try {
+    const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (res.canceled || !res.filePaths[0]) return null
+    const src = res.filePaths[0]
+    const dir = path.join(app.getPath('userData'), 'sounds')
+    fs.mkdirSync(dir, { recursive: true })
+    const ext = path.extname(src).toLowerCase() || '.mp3'
+    const dest = path.join(dir, `${k}${ext}`)
+    fs.copyFileSync(src, dest)
+    state.settings.reminderSounds = { ...state.settings.reminderSounds, [k]: { id: 'custom', file: dest } }
+    soundSrcCache.delete(k)
+    saveNow()
+    broadcast(true)
+    return { ok: true, name: path.basename(src), path: dest, kind: k }
+  } catch {
+    return null
+  }
+})
+
+ipcMain.handle('sound:src', (e, kind) => soundSrcFor(SOUND_KINDS.includes(kind) ? kind : 'usage'))
+
 ipcMain.on('bubble:preview', (e, kind) => {
   if (kind === 'sleep') {
     showBubble({
@@ -1704,7 +2229,7 @@ ipcMain.on('bubble:preview', (e, kind) => {
       icon: '🌙',
       title: '该睡觉啦',
       body: `已经 ${state.settings.sleepTime} 了，今天辛苦了，放下手边的事情去休息吧。`,
-      sound: 'logout',
+      sound: 'sleep',
       duration: 9000,
     })
     return
@@ -1716,7 +2241,7 @@ ipcMain.on('bubble:preview', (e, kind) => {
     icon: '⏰',
     title: `${first ? appLabel(first.id) : '示例应用'} 使用提醒`,
     body: `今日已使用 ${fmt(seconds)}，达到设定上限 ${fmt(((first && first.limitMinutes) || 40) * 60)}。`,
-    sound: 'linkshell',
+    sound: 'usage',
   })
 })
 

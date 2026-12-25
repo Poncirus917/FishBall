@@ -15,10 +15,9 @@ export default function Bubble() {
 
   useEffect(() => {
     if (!job) return
-    if (job.soundEnabled === false) return
-    const src = job.sound === 'logout' ? './sounds/logout.mp3' : './sounds/linkshell.mp3'
-    const audio = new Audio(src)
-    audio.volume = 0.55
+    if (!job.soundSrc) return
+    const audio = new Audio(job.soundSrc)
+    audio.volume = 0.5
     audio.play().catch(() => {})
     return () => {
       audio.pause()

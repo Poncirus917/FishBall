@@ -2,6 +2,7 @@ import type {
   BubblePayload,
   NoteFull,
   Snapshot,
+  SoundKind,
   Summary,
   Weather,
 } from '../types'
@@ -53,6 +54,8 @@ export interface Api {
   resizeEnd(): void
 
   previewBubble(kind: 'usage' | 'sleep'): void
+  pickSound(kind: SoundKind): Promise<{ ok: boolean; name: string; path: string; kind: SoundKind } | null>
+  getSoundSrc(kind: SoundKind): Promise<string>
   resetSleep(): void
   rearmSleep(): void
   onBubble(cb: (p: BubblePayload) => void): () => void
