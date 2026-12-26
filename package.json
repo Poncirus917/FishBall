@@ -1,7 +1,7 @@
 {
   "name": "fishball",
   "productName": "鱼球",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "桌面悬浮球：便签 / 应用使用统计 / 提醒",
   "main": "electron/main.js",

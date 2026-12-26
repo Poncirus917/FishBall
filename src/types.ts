@@ -30,6 +30,7 @@ export interface Settings {
   todoTimeSound: boolean
   reminderSounds: Record<string, SoundChoice>
   ballPos: { x: number; y: number } | null
+  ballColor: string
   ballIdleMinutes: number
   ballIdleOpacity: number
   trackedApps: TrackedApp[]

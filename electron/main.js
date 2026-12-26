@@ -193,6 +193,7 @@ function defaultState() {
         todoHourly: defaultSound(),
       },
       ballPos: null,
+      ballColor: 'blue',
       ballIdleMinutes: 10,
       ballIdleOpacity: 30,
       trackedApps: [],
@@ -214,6 +215,10 @@ function normalize(raw) {
   s.settings = { ...base.settings, ...rawSettings }
   s.settings.ballIdleMinutes = Math.max(5, Math.min(60, Number(s.settings.ballIdleMinutes) || 10))
   s.settings.ballIdleOpacity = Math.max(10, Math.min(50, Number(s.settings.ballIdleOpacity) || 30))
+  // 悬浮球配色，非法值回退默认蓝
+  if (!['blue', 'teal', 'green', 'purple', 'pink', 'orange'].includes(s.settings.ballColor)) {
+    s.settings.ballColor = 'blue'
+  }
   // 旧版只有一个「限时与睡眠提醒音效」总开关，升级时拆成两个互不影响的开关
   if (rawSettings.usageSound === undefined) {
     s.settings.usageSound = rawSettings.soundEnabled === undefined ? true : !!rawSettings.soundEnabled

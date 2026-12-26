@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api } from '../lib/api'
 import { useSnapshot } from '../lib/hooks'
+import { ballFilter } from '../lib/ball-colors'
 
 // 立方体三面轮廓（按参考图的角度：顶面朝上、左侧面最深、右侧面居中）
 const SILHOUETTE =
@@ -225,7 +226,10 @@ export default function Ball() {
         className={['cube', dragging ? 'cube--drag' : '', hover ? 'cube--hover' : '', sleepMode ? 'cube--sleep' : '']
           .filter(Boolean)
           .join(' ')}
-        style={{ opacity: faded && !hover && !dragging ? idleOpacity : 1 }}
+        style={{
+          opacity: faded && !hover && !dragging ? idleOpacity : 1,
+          '--ball-filter': ballFilter(snap?.settings.ballColor || 'blue'),
+        } as CSSProperties}
       >
         <svg viewBox="0 0 180 180" className="cube__svg" aria-hidden>
           <defs>

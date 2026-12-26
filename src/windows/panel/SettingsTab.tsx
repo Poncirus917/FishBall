@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api } from '../../lib/api'
+import { BALL_COLORS, ballColorName } from '../../lib/ball-colors'
 import type { Snapshot, SoundKind } from '../../types'
 
 // 内置提示音全部为程序合成，无版权限制
@@ -273,6 +274,22 @@ export default function SettingsTab({ snap }: { snap: Snapshot }) {
           onKeyUp={(e) => commitIdleOpacity(Number((e.target as HTMLInputElement).value))}
           onBlur={(e) => commitIdleOpacity(Number(e.target.value))}
         />
+        <div className="row">
+          <span className="row__label">悬浮球颜色</span>
+          <span className="row__value">{ballColorName(settings.ballColor)}</span>
+        </div>
+        <div className="ball-swatches">
+          {BALL_COLORS.map((c) => (
+            <button
+              key={c.id}
+              className={'ball-swatch' + (settings.ballColor === c.id ? ' is-active' : '')}
+              style={{ '--ball-filter': c.filter } as CSSProperties}
+              title={c.name}
+              aria-label={c.name}
+              onClick={() => api.updateSettings({ ballColor: c.id })}
+            />
+          ))}
+        </div>
         <p className="hint">
           一段时间没有点击悬浮球后自动变为半透明（5–60 分钟，不透明度 10%–50%）；点击或鼠标移到球上会恢复。
         </p>

@@ -60,7 +60,7 @@ button {
   height: 125px;
   cursor: pointer;
   pointer-events: none;
-  filter: drop-shadow(0 6px 10px rgba(8, 40, 86, 0.4)) drop-shadow(0 2px 4px rgba(8, 40, 86, 0.26));
+  filter: var(--ball-filter, none) drop-shadow(0 6px 10px rgba(8, 40, 86, 0.4)) drop-shadow(0 2px 4px rgba(8, 40, 86, 0.26));
   transition: transform 0.18s ease, filter 0.4s ease, opacity 0.45s ease;
 }
 
@@ -87,7 +87,47 @@ button {
 }
 
 .cube--sleep {
-  filter: saturate(0.3) brightness(0.6) drop-shadow(0 4px 8px rgba(8, 40, 86, 0.3));
+  filter: var(--ball-filter, none) saturate(0.3) brightness(0.6) drop-shadow(0 4px 8px rgba(8, 40, 86, 0.3));
+}
+
+/* 设置里的悬浮球配色选择 */
+.ball-swatches {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 10px;
+}
+
+.ball-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: linear-gradient(135deg, #63a3ec 0%, #3b81da 45%, #1658af 100%);
+  filter: var(--ball-filter, none);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ball-swatch:hover {
+  transform: scale(1.12);
+}
+
+.ball-swatch.is-active {
+  border-color: var(--accent, #3b81da);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+.theme-dark .ball-swatch.is-active {
+  border-color: #9db8e8;
+  box-shadow: 0 0 0 2px rgba(20, 30, 45, 0.9);
+}
+
+.ball-swatches__name {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--faint);
 }
 
 /* Zzz 特效：贴在立方体右上角、尾巴根部附近，沿尾巴方向（右上）飘散 */
