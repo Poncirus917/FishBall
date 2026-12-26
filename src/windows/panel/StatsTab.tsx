@@ -68,7 +68,7 @@ function AddAppIcon({ name, icon }: { name: string; icon?: string | null }) {
 
 export default function StatsTab({ snap }: { snap: Snapshot }) {
   const { settings } = snap
-  const [days, setDays] = useState(7)
+  const [days, setDays] = useState(1)
   const [data, setData] = useState<Summary | null>(null)
 
   // 应用统计与限时（管理被统计的应用）
