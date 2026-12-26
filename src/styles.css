@@ -976,6 +976,9 @@ button {
 
 .daily__label {
   margin-top: 3px;
+  /* 空标签也占位：保证每列柱子轨道底部对齐，不会压到相邻列的日期文字 */
+  height: 11px;
+  line-height: 11px;
   font-size: 8.5px;
   color: #a3b0c2;
   white-space: nowrap;
